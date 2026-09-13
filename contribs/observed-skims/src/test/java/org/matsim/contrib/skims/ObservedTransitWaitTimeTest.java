@@ -188,6 +188,52 @@ class ObservedTransitWaitTimeTest {
 		return schedule(0, (int) END + 3600, 3600);
 	}
 
+	/**
+	 * Berlin's Ringbahn in miniature. A circular route calls at the same facility twice per circuit,
+	 * so a passenger can board there at either call. Keeping only one of the two offsets told
+	 * passengers boarding at the other that their service was hours away, and a handful of such stops
+	 * produced 96% of the total measured excess across the city.
+	 */
+	@Test
+	void aRouteThatCallsTwiceAtAStopOffersBothCalls() {
+		ObservedTransitWaitTime skim = new ObservedTransitWaitTime(loopSchedule(), BIN, END, 1.0);
+
+		// One departure at t=0; the loop calls at STOP_A at offset 0 and again at offset 1800.
+		// A passenger arriving at 1700 is 100 s from the second call, not a whole day from the first.
+		observe(skim, 1700.0, 1800.0);
+		skim.notifyIterationEnds(new IterationEndsEvent(null, 0, false));
+
+		assertEquals(0.0, skim.excessWaitTime(LINE, ROUTE, STOP_A, 1700.0), 1e-6,
+			"they caught the second call exactly on time, so nothing was lost");
+	}
+
+	/** One departure, a stop visited at the start of the loop and again half an hour later. */
+	private static TransitSchedule loopSchedule() {
+		Scenario scenario = ScenarioUtils.createScenario(ConfigUtils.createConfig());
+		TransitSchedule schedule = scenario.getTransitSchedule();
+		TransitScheduleFactory f = schedule.getFactory();
+
+		TransitStopFacility a = f.createTransitStopFacility(STOP_A, new Coord(0, 0), false);
+		a.setLinkId(Id.create("l", Link.class));
+		TransitStopFacility b = f.createTransitStopFacility(Id.create("b", TransitStopFacility.class),
+			new Coord(1000, 0), false);
+		b.setLinkId(Id.create("l2", Link.class));
+		schedule.addStopFacility(a);
+		schedule.addStopFacility(b);
+
+		TransitRouteStop first = f.createTransitRouteStopBuilder(a).departureOffset(0.0).build();
+		TransitRouteStop middle = f.createTransitRouteStopBuilder(b).arrivalOffset(900.0)
+			.departureOffset(900.0).build();
+		TransitRouteStop again = f.createTransitRouteStopBuilder(a).arrivalOffset(1800.0).build();
+		TransitRoute route = f.createTransitRoute(ROUTE, null, List.of(first, middle, again),
+			TransportMode.pt);
+		route.addDeparture(f.createDeparture(Id.create("dep0", Departure.class), 0.0));
+		TransitLine line = f.createTransitLine(LINE);
+		line.addRoute(route);
+		schedule.addTransitLine(line);
+		return schedule;
+	}
+
 	@Test
 	void anUnknownLineIsAnsweredWithoutInventingAWait() {
 		ObservedTransitWaitTime skim = skim(1.0);

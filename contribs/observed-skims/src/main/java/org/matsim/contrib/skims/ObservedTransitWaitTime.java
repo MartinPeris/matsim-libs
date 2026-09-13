@@ -108,16 +108,27 @@ public final class ObservedTransitWaitTime implements TransitWaitTime, PersonDep
 		for (TransitLine line : schedule.getTransitLines().values()) {
 			for (TransitRoute route : line.getRoutes().values()) {
 				double[] departures = sortedDepartures(route);
+				// A stop can appear more than once in a route. Berlin's Ringbahn is the clear case: the
+				// S41 loop calls at the same facility twice per circuit, and keeping only one of the two
+				// offsets tells passengers boarding at the other one that their service is hours away.
+				// Every call at the facility is a chance to board, so every call belongs in the list.
+				Map<Id<TransitStopFacility>, List<Double>> offsetsByStop = new HashMap<>();
 				for (TransitRouteStop stop : route.getStops()) {
-					double offset = stop.getArrivalOffset().or(stop::getDepartureOffset).seconds();
-					double[] arrivals = new double[departures.length];
-					for (int i = 0; i < departures.length; i++) {
-						arrivals[i] = departures[i] + offset;
+					offsetsByStop.computeIfAbsent(stop.getStopFacility().getId(), id -> new ArrayList<>())
+							.add(stop.getArrivalOffset().or(stop::getDepartureOffset).seconds());
+				}
+				offsetsByStop.forEach((stopId, offsets) -> {
+					double[] arrivals = new double[departures.length * offsets.size()];
+					int i = 0;
+					for (double offset : offsets) {
+						for (double departure : departures) {
+							arrivals[i++] = departure + offset;
+						}
 					}
 					Arrays.sort(arrivals);
-					byRouteStop.put(new RouteStop(line.getId(), route.getId(), stop.getStopFacility().getId()),
+					byRouteStop.put(new RouteStop(line.getId(), route.getId(), stopId),
 							new Bins(arrivals, meanWaitPerBin(arrivals), binCount));
-				}
+				});
 			}
 		}
 	}
