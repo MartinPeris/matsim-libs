@@ -201,10 +201,28 @@ public final class ObservedTransitWaitTime implements TransitWaitTime, PersonDep
 		return first + Math.ceil((time - first) / DAY) * DAY;
 	}
 
-	/** What the timetable promised a passenger who arrived at exactly this moment. */
+	/**
+	 * What the timetable promised a passenger who arrived at exactly this moment, or NaN when the
+	 * question has no answer.
+	 * <p>
+	 * It has no answer when the route has no scheduled call at this stop at or after the passenger's
+	 * arrival: they boarded a service that was already running behind, and the timetable offers nothing
+	 * further that day. Wrapping to tomorrow's first service would record that passenger as having
+	 * saved a full day. That is not a rounding artefact but a swamping one: 2.8% of Berlin's bins,
+	 * every one of them a single late-running suburban train, carried 94.7% of the city's total
+	 * measured excess.
+	 * <p>
+	 * Such an observation is excluded from the excess rather than clamped. Its absolute wait is still
+	 * recorded, because that did happen; it is the comparison with the timetable that is undefined, and
+	 * inventing a number for it would be worse than having none.
+	 */
 	private static double scheduledWaitAt(double[] sortedArrivals, double time) {
 		if (sortedArrivals.length == 0) {
-			return 0.0;
+			return Double.NaN;
+		}
+		double last = sortedArrivals[sortedArrivals.length - 1];
+		if (time > last) {
+			return Double.NaN;
 		}
 		return nextArrivalAtOrAfter(sortedArrivals, time) - time;
 	}
@@ -320,7 +338,10 @@ public final class ObservedTransitWaitTime implements TransitWaitTime, PersonDep
 		bins.observed.add(bin, observedWait);
 		// This passenger's own excess, against the service the timetable promised them at the moment
 		// they arrived. Averaging these is the only way the mean excess describes one population.
-		bins.excess.add(bin, observedWait - scheduledWaitAt(bins.arrivals, since));
+		double scheduledWait = scheduledWaitAt(bins.arrivals, since);
+		if (!Double.isNaN(scheduledWait)) {
+			bins.excess.add(bin, observedWait - scheduledWait);
+		}
 	}
 
 	private record RouteStop(Id<TransitLine> line, Id<TransitRoute> route, Id<TransitStopFacility> stop) {

@@ -234,6 +234,25 @@ class ObservedTransitWaitTimeTest {
 		return schedule;
 	}
 
+	/**
+	 * A passenger who boards a service already running behind the last call its timetable lists has no
+	 * scheduled wait to be compared against. Recording one anyway credited them with saving a whole
+	 * day, and a few hundred such passengers carried almost all of Berlin's measured excess.
+	 */
+	@Test
+	void boardingAfterTheLastScheduledCallIsExcludedFromTheExcess() {
+		// Services every 600 s from 0 to 1800. A passenger arrives at 2000, after the last one was due,
+		// and boards a late-running vehicle almost at once.
+		ObservedTransitWaitTime skim = new ObservedTransitWaitTime(scheduleBetween(0, 1800), BIN, END, 1.0);
+		observe(skim, 2000.0, 2005.0);
+		skim.notifyIterationEnds(new IterationEndsEvent(null, 0, false));
+
+		assertEquals(0.0, skim.excessWaitTime(LINE, ROUTE, STOP_A, 2000.0), 1e-6,
+			"no timetable comparison exists, so none is invented");
+		assertEquals(5.0, skim.waitTime(LINE, ROUTE, STOP_A, 2000.0), 1e-6,
+			"but the five seconds they really waited is still recorded, because that did happen");
+	}
+
 	@Test
 	void anUnknownLineIsAnsweredWithoutInventingAWait() {
 		ObservedTransitWaitTime skim = skim(1.0);
