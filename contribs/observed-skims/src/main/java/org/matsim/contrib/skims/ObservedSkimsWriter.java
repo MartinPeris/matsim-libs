@@ -59,10 +59,11 @@ public final class ObservedSkimsWriter implements IterationEndsListener {
 		List<ObservedTransitWaitTime.SkimEntry> entries = waitSkim.entries();
 		String file = outputDirectoryHierarchy.getIterationFilename(iteration, WAIT_FILE);
 		try (BufferedWriter writer = IOUtils.getBufferedWriter(file)) {
-			writer.write("line;route;stop;binStart;observations;observedWait;scheduledWait;excess\n");
+			writer.write("line;route;stop;binStart;observations;observedWait;"
+					+ "scheduledWaitUniformArrival;excess\n");
 			for (ObservedTransitWaitTime.SkimEntry e : entries) {
 				writer.write(String.format("%s;%s;%s;%.0f;%d;%.2f;%.2f;%.2f%n", e.line(), e.route(), e.stop(),
-						e.binStart(), e.observations(), e.observed(), e.scheduled(), e.excess()));
+						e.binStart(), e.observations(), e.observed(), e.scheduledUniformArrival(), e.excess()));
 			}
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
@@ -75,10 +76,10 @@ public final class ObservedSkimsWriter implements IterationEndsListener {
 		List<ObservedTransitStopStopTime.SkimEntry> entries = stopStopSkim.entries();
 		String file = outputDirectoryHierarchy.getIterationFilename(iteration, STOP_STOP_FILE);
 		try (BufferedWriter writer = IOUtils.getBufferedWriter(file)) {
-			writer.write("fromStop;toStop;binStart;observations;observedTime;scheduledTime;excess\n");
+			writer.write("fromStop;toStop;binStart;observations;observedTime;excess\n");
 			for (ObservedTransitStopStopTime.SkimEntry e : entries) {
-				writer.write(String.format("%s;%s;%.0f;%d;%.2f;%.2f;%.2f%n", e.fromStop(), e.toStop(),
-						e.binStart(), e.observations(), e.observed(), e.scheduled(), e.excess()));
+				writer.write(String.format("%s;%s;%.0f;%d;%.2f;%.2f%n", e.fromStop(), e.toStop(),
+						e.binStart(), e.observations(), e.observed(), e.excess()));
 			}
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);

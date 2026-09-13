@@ -52,7 +52,8 @@ class ObservedTransitStopStopTimeTest {
 		skim.notifyIterationEnds(new IterationEndsEvent(null, 0, false));
 
 		assertEquals(500.0, skim.stopStopTime(A, B, 100.0), 1e-9);
-		assertEquals(200.0, skim.excessStopStopTime(A, B, 100.0), 1e-9, "500 run against 300 scheduled");
+		assertEquals(200.0, skim.excessStopStopTime(A, B, 100.0), 1e-9,
+			"500 s run against the 300 s this route's own timetable allows");
 	}
 
 	@Test
@@ -90,6 +91,21 @@ class ObservedTransitStopStopTimeTest {
 			"no route runs b to a, so there is nothing known and nothing to invent");
 	}
 
+	/**
+	 * An express and an all-stops service can run the same two stops to very different timetables.
+	 * Judging one against the average of both invents a delay nobody experienced.
+	 */
+	@Test
+	void aRunIsJudgedAgainstItsOwnRoutesTimetable() {
+		ObservedTransitStopStopTime skim = skim(1.0);
+		run(skim, 100.0, 400.0);
+		skim.notifyIterationEnds(new IterationEndsEvent(null, 0, false));
+
+		assertEquals(0.0, skim.excessStopStopTime(A, B, 100.0), 1e-9,
+			"a service that ran exactly to its own schedule lost nobody any time");
+		assertEquals(300.0, skim.stopStopTime(A, B, 100.0), 1e-9);
+	}
+
 	@Test
 	void aVehiclesFirstCallOfTheDayIsNotAnObservation() {
 		ObservedTransitStopStopTime skim = skim(1.0);
@@ -120,6 +136,11 @@ class ObservedTransitStopStopTimeTest {
 	}
 
 	private static void run(ObservedTransitStopStopTime skim, double departs, double arrives) {
+		// The driver event is what tells the skim which route's timetable this run should be judged
+		// against; without it the run is measured but no excess can be attributed.
+		skim.handleEvent(new org.matsim.api.core.v01.events.TransitDriverStartsEvent(departs - 1,
+			Id.createPersonId("driver"), VEH, Id.create("L", TransitLine.class),
+			Id.create("R", TransitRoute.class), Id.create("dep", Departure.class)));
 		skim.handleEvent(new VehicleDepartsAtFacilityEvent(departs, VEH, A, 0));
 		skim.handleEvent(new VehicleArrivesAtFacilityEvent(arrives, VEH, B, 0));
 	}

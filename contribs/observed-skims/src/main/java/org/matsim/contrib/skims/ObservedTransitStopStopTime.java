@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.matsim.api.core.v01.Id;
+import org.matsim.api.core.v01.events.TransitDriverStartsEvent;
+import org.matsim.api.core.v01.events.handler.TransitDriverStartsEventHandler;
 import org.matsim.core.api.experimental.events.VehicleArrivesAtFacilityEvent;
 import org.matsim.core.api.experimental.events.VehicleDepartsAtFacilityEvent;
 import org.matsim.core.api.experimental.events.handler.VehicleArrivesAtFacilityEventHandler;
@@ -54,18 +56,23 @@ import com.google.inject.Singleton;
  */
 @Singleton
 public final class ObservedTransitStopStopTime implements TransitStopStopTime, VehicleArrivesAtFacilityEventHandler,
-		VehicleDepartsAtFacilityEventHandler, IterationEndsListener {
+		VehicleDepartsAtFacilityEventHandler, TransitDriverStartsEventHandler, IterationEndsListener {
 
 	private final double binSize;
 	private final int binCount;
 	private final double updateWeight;
 
 	private final Map<StopPair, MeanByTimeBin> measured = new HashMap<>();
-	private final Map<StopPair, Double> scheduled = new HashMap<>();
+	private final Map<StopPair, MeanByTimeBin> excess = new HashMap<>();
+	/** Mean scheduled running time over every route that runs the pair, for the absolute fallback. */
+	private final Map<StopPair, Double> scheduledAcrossRoutes = new HashMap<>();
+	/** Scheduled running time of one specific route over the pair, the baseline for an observation. */
+	private final Map<RoutePair, Double> scheduledByRoute = new HashMap<>();
 
-	/** Where each transit vehicle last departed, and when. */
+	/** Where each transit vehicle last departed, when, and which service it is running. */
 	private final Map<Id<Vehicle>, Id<TransitStopFacility>> lastStopOfVehicle = new HashMap<>();
 	private final Map<Id<Vehicle>, Double> lastDepartureOfVehicle = new HashMap<>();
+	private final Map<Id<Vehicle>, Id<TransitRoute>> routeOfVehicle = new HashMap<>();
 
 	public ObservedTransitStopStopTime(TransitSchedule schedule, double binSize, double endTime,
 			double updateWeight) {
@@ -96,10 +103,12 @@ public final class ObservedTransitStopStopTime implements TransitStopStopTime, V
 					sumAndCount[0] += runningTime;
 					sumAndCount[1]++;
 					measured.computeIfAbsent(pair, p -> new MeanByTimeBin(binCount));
+					excess.computeIfAbsent(pair, p -> new MeanByTimeBin(binCount));
+					scheduledByRoute.put(new RoutePair(route.getId(), pair), runningTime);
 				}
 			}
 		}
-		sums.forEach((pair, sumAndCount) -> scheduled.put(pair, sumAndCount[0] / sumAndCount[1]));
+		sums.forEach((pair, sumAndCount) -> scheduledAcrossRoutes.put(pair, sumAndCount[0] / sumAndCount[1]));
 	}
 
 	@Override
@@ -112,45 +121,44 @@ public final class ObservedTransitStopStopTime implements TransitStopStopTime, V
 			return 0.0;
 		}
 		int bin = MeanByTimeBin.binOf(time, binSize, binCount);
-		return times.hasValue(bin) ? times.mean(bin) : scheduled.getOrDefault(pair, 0.0);
+		return times.hasValue(bin) ? times.mean(bin) : scheduledAcrossRoutes.getOrDefault(pair, 0.0);
 	}
 
 	@Override
 	public double excessStopStopTime(Id<TransitStopFacility> fromStopId, Id<TransitStopFacility> toStopId,
 			double time) {
-		StopPair pair = new StopPair(fromStopId, toStopId);
-		MeanByTimeBin times = measured.get(pair);
-		if (times == null) {
+		MeanByTimeBin excesses = excess.get(new StopPair(fromStopId, toStopId));
+		if (excesses == null) {
 			return 0.0;
 		}
 		int bin = MeanByTimeBin.binOf(time, binSize, binCount);
-		if (!times.hasValue(bin)) {
-			return 0.0;
-		}
-		return times.mean(bin) - scheduled.getOrDefault(pair, times.mean(bin));
+		return excesses.hasValue(bin) ? excesses.mean(bin) : 0.0;
 	}
 
 	/** Every pair and bin with a published value, for writing out. See the wait skim's equivalent. */
 	List<SkimEntry> entries() {
 		List<SkimEntry> out = new ArrayList<>();
 		measured.forEach((pair, times) -> {
+			MeanByTimeBin excesses = excess.get(pair);
 			for (int bin = 0; bin < binCount; bin++) {
 				if (!times.hasValue(bin)) {
 					continue;
 				}
 				out.add(new SkimEntry(pair.from().toString(), pair.to().toString(), bin * binSize,
-						times.count(bin), times.mean(bin), scheduled.getOrDefault(pair, 0.0)));
+						times.count(bin), times.mean(bin),
+						excesses != null && excesses.hasValue(bin) ? excesses.mean(bin) : 0.0));
 			}
 		});
 		return out;
 	}
 
-	/** One published bin: what was measured, what the timetable said, and how many observations back it. */
+	/**
+	 * One published bin. {@code excess} is measured per vehicle run against the timetable of the route
+	 * that ran it, never against the cross-route mean, which would compare a fast service with a slow
+	 * one's schedule.
+	 */
 	record SkimEntry(String fromStop, String toStop, double binStart, int observations, double observed,
-			double scheduled) {
-		double excess() {
-			return observed - scheduled;
-		}
+			double excess) {
 	}
 
 	/** Observations recorded this iteration, before damping. For tests and reporting. */
@@ -164,12 +172,21 @@ public final class ObservedTransitStopStopTime implements TransitStopStopTime, V
 		for (MeanByTimeBin times : measured.values()) {
 			times.consolidate(updateWeight);
 		}
+		for (MeanByTimeBin excesses : excess.values()) {
+			excesses.consolidate(updateWeight);
+		}
 	}
 
 	@Override
 	public void reset(int iteration) {
 		lastStopOfVehicle.clear();
 		lastDepartureOfVehicle.clear();
+		routeOfVehicle.clear();
+	}
+
+	@Override
+	public void handleEvent(TransitDriverStartsEvent event) {
+		routeOfVehicle.put(event.getVehicleId(), event.getTransitRouteId());
 	}
 
 	@Override
@@ -186,12 +203,28 @@ public final class ObservedTransitStopStopTime implements TransitStopStopTime, V
 			// The vehicle's first call of the day: no preceding departure to measure from.
 			return;
 		}
-		MeanByTimeBin times = measured.get(new StopPair(from, event.getFacilityId()));
-		if (times != null) {
-			times.add(MeanByTimeBin.binOf(departedAt, binSize, binCount), event.getTime() - departedAt);
+		StopPair pair = new StopPair(from, event.getFacilityId());
+		MeanByTimeBin times = measured.get(pair);
+		if (times == null) {
+			return;
+		}
+		int bin = MeanByTimeBin.binOf(departedAt, binSize, binCount);
+		double observedRun = event.getTime() - departedAt;
+		times.add(bin, observedRun);
+
+		// The baseline is this vehicle's own route, not the mean over every route sharing the pair.
+		// An express and an all-stops service can run the same two stops to very different timetables,
+		// and charging one against the other's schedule invents a delay that nobody experienced.
+		Id<TransitRoute> routeId = routeOfVehicle.get(event.getVehicleId());
+		Double scheduledRun = routeId == null ? null : scheduledByRoute.get(new RoutePair(routeId, pair));
+		if (scheduledRun != null) {
+			excess.get(pair).add(bin, observedRun - scheduledRun);
 		}
 	}
 
 	private record StopPair(Id<TransitStopFacility> from, Id<TransitStopFacility> to) {
+	}
+
+	private record RoutePair(Id<TransitRoute> route, StopPair pair) {
 	}
 }

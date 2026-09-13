@@ -65,8 +65,10 @@ class ObservedTransitWaitTimeTest {
 		skim.notifyIterationEnds(new IterationEndsEvent(null, 0, false));
 
 		assertEquals(900.0, skim.waitTime(LINE, ROUTE, STOP_A, 100.0), 1e-9, "observed 1000 - 100");
-		assertEquals(600.0, skim.excessWaitTime(LINE, ROUTE, STOP_A, 100.0), 1e-6,
-			"900 observed against 300 the timetable implies");
+		// The passenger arrived at t=100. Services leave every 600 s from 0, so the timetable promised
+		// them the 600 departure: a 500 s wait. They waited 900. The excess is what they lost, 400 s.
+		assertEquals(400.0, skim.excessWaitTime(LINE, ROUTE, STOP_A, 100.0), 1e-6,
+			"measured against the service this passenger was actually promised, not a bin average");
 	}
 
 	@Test
@@ -147,6 +149,45 @@ class ObservedTransitWaitTimeTest {
 		assertTrue(lateWait < 25 * 3600, "and less than a day: waiting past the following service is nonsense");
 	}
 
+
+	/**
+	 * The error that made a Berlin run report passengers waiting 86 minutes LESS than scheduled.
+	 * <p>
+	 * Travellers read the timetable and turn up shortly before their service; they do not arrive at
+	 * random. Measuring one against a random-arrival baseline manufactures an enormous saving, and the
+	 * rarer the service the worse it gets. The excess must therefore be accumulated per passenger,
+	 * against the departure that passenger was promised.
+	 */
+	@Test
+	void aPunctualPassengerOnARareServiceShowsNoExcess() {
+		// One service an hour. A passenger who turns up two minutes before it and boards on time has
+		// lost nothing, however long the average wait over the hour would have been.
+		ObservedTransitWaitTime skim = new ObservedTransitWaitTime(hourlySchedule(), BIN, END, 1.0);
+		observe(skim, 3480.0, 3600.0);
+		skim.notifyIterationEnds(new IterationEndsEvent(null, 0, false));
+
+		assertEquals(0.0, skim.excessWaitTime(LINE, ROUTE, STOP_A, 3480.0), 1e-6,
+			"they waited exactly what they were promised, so the router already knew about it");
+		assertEquals(120.0, skim.waitTime(LINE, ROUTE, STOP_A, 3480.0), 1e-6,
+			"while the absolute wait is still reported as the two minutes it was");
+	}
+
+	@Test
+	void aLatePassengerOnARareServiceShowsOnlyTheDelay() {
+		ObservedTransitWaitTime skim = new ObservedTransitWaitTime(hourlySchedule(), BIN, END, 1.0);
+		// Promised the 3600 service, so 120 s. The vehicle ran 5 minutes late: 420 s waited.
+		observe(skim, 3480.0, 3900.0);
+		skim.notifyIterationEnds(new IterationEndsEvent(null, 0, false));
+
+		assertEquals(300.0, skim.excessWaitTime(LINE, ROUTE, STOP_A, 3480.0), 1e-6,
+			"the five minutes the timetable did not predict, and nothing else");
+	}
+
+	/** One service an hour, on the hour, so the uniform-arrival baseline is a wildly wrong comparator. */
+	private static TransitSchedule hourlySchedule() {
+		return schedule(0, (int) END + 3600, 3600);
+	}
+
 	@Test
 	void anUnknownLineIsAnsweredWithoutInventingAWait() {
 		ObservedTransitWaitTime skim = skim(1.0);
@@ -194,15 +235,15 @@ class ObservedTransitWaitTimeTest {
 	}
 
 	private static TransitSchedule scheduleBetween(int firstDeparture, int lastDeparture) {
-		return schedule(firstDeparture, lastDeparture);
+		return schedule(firstDeparture, lastDeparture, 600);
 	}
 
 	/** Two stops, departures every 600 s from midnight to the end of the horizon. */
 	private static TransitSchedule schedule() {
-		return schedule(0, (int) END + 600);
+		return schedule(0, (int) END + 600, 600);
 	}
 
-	private static TransitSchedule schedule(int firstDeparture, int lastDeparture) {
+	private static TransitSchedule schedule(int firstDeparture, int lastDeparture, int headway) {
 		Scenario scenario = ScenarioUtils.createScenario(ConfigUtils.createConfig());
 		TransitSchedule schedule = scenario.getTransitSchedule();
 		TransitScheduleFactory f = schedule.getFactory();
@@ -218,7 +259,7 @@ class ObservedTransitWaitTimeTest {
 		TransitRouteStop stopA = f.createTransitRouteStopBuilder(a).departureOffset(0.0).build();
 		TransitRouteStop stopB = f.createTransitRouteStopBuilder(b).arrivalOffset(300.0).build();
 		TransitRoute route = f.createTransitRoute(ROUTE, null, List.of(stopA, stopB), TransportMode.pt);
-		for (int t = firstDeparture; t <= lastDeparture; t += 600) {
+		for (int t = firstDeparture; t <= lastDeparture; t += headway) {
 			Departure departure = f.createDeparture(Id.create("dep" + t, Departure.class), t);
 			departure.setVehicleId(VEH);
 			route.addDeparture(departure);
