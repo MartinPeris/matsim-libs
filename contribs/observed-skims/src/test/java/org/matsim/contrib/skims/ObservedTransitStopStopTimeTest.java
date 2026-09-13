@@ -124,6 +124,22 @@ class ObservedTransitStopStopTimeTest {
 		assertEquals(250.0, skim.stopStopTime(A, B, 100.0), 1e-9, "half way from nought to 500");
 	}
 
+	/**
+	 * The skim and the writer are both iteration-end listeners and MATSim does not fix their order, so
+	 * a count read live from the writer was the real number or zero depending on which ran first. It
+	 * silently reported zero observations for a whole city's inter-stop measurements.
+	 */
+	@Test
+	void theObservationCountSurvivesConsolidation() {
+		ObservedTransitStopStopTime skim = skim(1.0);
+		run(skim, 100.0, 600.0);
+		skim.notifyIterationEnds(new IterationEndsEvent(null, 0, false));
+
+		assertEquals(1, skim.entries().stream().filter(e -> e.observations() > 0).count(),
+			"the published value must carry the count that produced it, whatever order the "
+				+ "listeners ran in");
+	}
+
 	@Test
 	void constructorArgumentsAreChecked() {
 		TransitSchedule schedule = schedule();

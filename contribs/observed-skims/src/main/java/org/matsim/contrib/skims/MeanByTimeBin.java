@@ -24,12 +24,14 @@ final class MeanByTimeBin {
 
 	private final double[] kept;
 	private final boolean[] published;
+	private final int[] publishedCounts;
 	private final double[] observed;
 	private final int[] counts;
 
 	MeanByTimeBin(int binCount) {
 		this.kept = new double[binCount];
 		this.published = new boolean[binCount];
+		this.publishedCounts = new int[binCount];
 		this.observed = new double[binCount];
 		this.counts = new int[binCount];
 	}
@@ -58,8 +60,22 @@ final class MeanByTimeBin {
 		return published[bin];
 	}
 
+	/** Observations accumulated so far this iteration, before consolidation. */
 	synchronized int count(int bin) {
 		return counts[bin];
+	}
+
+	/**
+	 * How many observations produced the value {@link #mean} reports.
+	 * <p>
+	 * Kept separately because {@link #count} is cleared by {@link #consolidate}, and both the skim and
+	 * the writer are iteration-end listeners whose relative order MATSim does not fix. Reading the
+	 * live count from the writer therefore gave the real number or zero depending on which listener
+	 * ran first -- and it silently gave zero for one of the two skims, which is exactly the kind of
+	 * figure that would have gone into a paper unchallenged.
+	 */
+	synchronized int publishedCount(int bin) {
+		return publishedCounts[bin];
 	}
 
 	/**
@@ -71,6 +87,7 @@ final class MeanByTimeBin {
 			if (counts[bin] > 0) {
 				kept[bin] = (1.0 - weight) * kept[bin] + weight * observed[bin];
 				published[bin] = true;
+				publishedCounts[bin] = counts[bin];
 			}
 		}
 		Arrays.fill(observed, 0.0);
@@ -79,6 +96,7 @@ final class MeanByTimeBin {
 
 	synchronized void reset() {
 		Arrays.fill(published, false);
+		Arrays.fill(publishedCounts, 0);
 		Arrays.fill(kept, 0.0);
 		Arrays.fill(observed, 0.0);
 		Arrays.fill(counts, 0);

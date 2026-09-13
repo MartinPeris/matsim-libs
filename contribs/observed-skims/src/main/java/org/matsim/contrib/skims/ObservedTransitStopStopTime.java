@@ -145,7 +145,7 @@ public final class ObservedTransitStopStopTime implements TransitStopStopTime, V
 					continue;
 				}
 				out.add(new SkimEntry(pair.from().toString(), pair.to().toString(), bin * binSize,
-						times.count(bin), times.mean(bin),
+						times.publishedCount(bin), times.mean(bin),
 						excesses != null && excesses.hasValue(bin) ? excesses.mean(bin) : 0.0));
 			}
 		});

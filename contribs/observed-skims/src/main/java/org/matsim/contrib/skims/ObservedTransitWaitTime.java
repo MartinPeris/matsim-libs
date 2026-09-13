@@ -260,7 +260,7 @@ public final class ObservedTransitWaitTime implements TransitWaitTime, PersonDep
 					continue;
 				}
 				out.add(new SkimEntry(key.line().toString(), key.route().toString(), key.stop().toString(),
-						bin * binSize, bins.observed.count(bin), bins.observed.mean(bin),
+						bin * binSize, bins.observed.publishedCount(bin), bins.observed.mean(bin),
 						bins.scheduledMeanByBin[bin], bins.excess.hasValue(bin) ? bins.excess.mean(bin) : 0.0));
 			}
 		});
